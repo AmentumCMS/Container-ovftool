@@ -11,9 +11,26 @@ updates:
     schedule:
       interval: weekly
     target-branch: "develop"
+    groups:
+      devcontainers:
+        patterns:
+          - "*"
   # Maintain dependencies for GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "daily"
     target-branch: "develop"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    target-branch: "develop"
+    groups:
+      docker:
+        patterns:
+          - "*"
