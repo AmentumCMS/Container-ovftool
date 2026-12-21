@@ -10,7 +10,7 @@ on:
 
 jobs:
   Date:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     outputs:
       Date: ${{ steps.date.outputs.date }}
     steps:
@@ -25,7 +25,7 @@ jobs:
 
   Skopeo:
     needs: [Date, Build]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -79,10 +79,16 @@ jobs:
 
   Code:
     needs: [Date]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Check out repository code
         uses: actions/checkout@v7
+        with:
+          submodules: true
+          lfs: true
 
       - name: Setup Git
         run: |
@@ -96,14 +102,14 @@ jobs:
       - name: Bundle Repo1 code base for ${{ vars.COLLECTOR }}
         run: |
           git bundle create --progress ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.bundle --all
-          echo -e "\nDirectory Listing $(ls -Alht *)"
+          echo -e "\nDirectory Listing\n$(ls -1sht *)"
 
-      - name: Generate Hash
+      - name: Generate Bundle Hash
         run: |
           sha256sum -b ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.bundle | tee \
             ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.bundle.sha
 
-      - name: Upload bundle
+      - name: Upload bundle and hash
         uses: actions/upload-artifact@v7
         with:
           name: ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.bundle
@@ -269,7 +275,7 @@ jobs:
       - name: Cosign sign image
         env:
           # --yes to avoid interactive prompt
-          COSIGN_EXPERIMENTAL: "false"  # Not needed on modern cosign; kept explicit
+          COSIGN_EXPERIMENTAL: "false" # Not needed on modern cosign; kept explicit
         run: |
           DIGEST="${{ steps.build.outputs.digest }}"
           # Sign the immutable digest reference
@@ -614,7 +620,7 @@ jobs:
           ls -Alh "$BIN_DIR"
 
       - name: Show Artifacts
-        run: ls -Alh ${{ vars.COLLECTOR }}/*
+        run: ls -1sh ${{ vars.COLLECTOR }}
 
       - name: Generate Artifact Hash File
         run: |
@@ -674,22 +680,72 @@ jobs:
 
       - name: Generate ISO Hash
         run: |
-          sha256sum -b ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.iso | tee \
-            ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.iso.sha
+          sha256sum -b ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.iso \
+          | tee ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.iso.sha
 
-      - name: Show ISO Artifacts
-        run: ls -Alh *.iso*
+      - name: Show ISO & Hash
+        run: ls -1sh *.iso*
 
-      - name: Upload ISO Artifacts
+      - name: Upload ISO, ToC, and hash
         uses: actions/upload-artifact@v7
         with:
           name: ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.iso
           path: ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.iso*
           if-no-files-found: error
 
-  Release:
-    runs-on: ubuntu-24.04
+  VirusScan:
+    runs-on: ubuntu-latest
     needs: [Date, MakeISO]
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Download ISO artifact
+        uses: actions/download-artifact@v8
+        with:
+          pattern: "*.iso"
+
+      # - name: Download TGZ artifacts
+      #   uses: actions/download-artifact@v8
+      #   with:
+      #     merge-multiple: true
+      #     pattern: "*-${{ needs.Date.outputs.Date }}.tgz"
+
+      - name: List files to scan
+        run: |
+          echo "Files to be scanned:"
+          ls -lh
+
+      - name: Scan files for viruses
+        id: virus_scan
+        uses: hugoalh/scan-virus-ghaction/clamav@v0.20.1
+        with:
+          clamav_update: true
+          found_log: true
+          found_summary: true
+          statistics_log: true
+          statistics_summary: true
+
+      - name: Save scan summary
+        if: always()
+        run: |
+          echo "Virus scan completed" > ${{ vars.COLLECTOR }}-virus-scan-report-${{ needs.Date.outputs.RefName }}-${{ needs.Date.outputs.Date }}.txt
+          echo "Scan finished: ${{ steps.virus_scan.outputs.finish }}" >> ${{ vars.COLLECTOR }}-virus-scan-report-${{ needs.Date.outputs.RefName }}-${{ needs.Date.outputs.Date }}.txt
+          echo "Viruses found: ${{ steps.virus_scan.outputs.found }}" >> ${{ vars.COLLECTOR }}-virus-scan-report-${{ needs.Date.outputs.RefName }}-${{ needs.Date.outputs.Date }}.txt
+          echo "" >> ${{ vars.COLLECTOR }}-virus-scan-report-${{ needs.Date.outputs.RefName }}-${{ needs.Date.outputs.Date }}.txt
+          echo "For detailed scan results, check the job logs and step summary." >> ${{ vars.COLLECTOR }}-virus-scan-report-${{ needs.Date.outputs.RefName }}-${{ needs.Date.outputs.Date }}.txt
+
+      - name: Upload virus scan report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ vars.COLLECTOR }}-virus-scan-report-${{ needs.Date.outputs.RefName }}-${{ needs.Date.outputs.Date }}.txt
+          path: "*-virus-scan-report-*.txt"
+          if-no-files-found: warn
+
+  Release:
+    runs-on: ubuntu-latest
+    needs: [Date, MakeISO, VirusScan]
     permissions:
       contents: write
       pull-requests: read
@@ -704,7 +760,9 @@ jobs:
           pattern: "!*.dockerbuild"
 
       - name: Show Artifacts
-        run: ls -Alh ${{ vars.COLLECTOR }}-*.*
+        run: ls -1sh ${{ vars.COLLECTOR }}-*.*
+
+      # Create Release
 
       - name: Set up git
         run: |
@@ -741,6 +799,17 @@ jobs:
           ls -Alh ${{ vars.COLLECTOR }}-*.*.sig "$CERT_PEM"
           rm -f "$CERT_P12" "$KEY_PEM"
 
+      - name: Upload signatures and certificate
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}-signatures
+          path: |
+            ${{ vars.COLLECTOR }}-*.*.sig
+            ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}-codesign-cert.pem
+          if-no-files-found: ignore
+
+      # Create Git Tag and Release
       - name: Create tag
         uses: rickstaa/action-create-tag@v1
         id: tag_create
@@ -761,13 +830,15 @@ jobs:
             ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.bundle
             ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.tgz
             ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.zip
+            ${{ vars.COLLECTOR }}*.iso*
+            ${{ vars.COLLECTOR }}*.sha
             ${{ vars.COLLECTOR }}*.gz
             ${{ vars.COLLECTOR }}*.txt
             ${{ vars.COLLECTOR }}-*.*.sig
             ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}-codesign-cert.pem
 
   Sharepoint:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     needs: [Date, MakeISO]
     permissions:
       contents: write
@@ -777,20 +848,24 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           merge-multiple: true
-          pattern: "!*.dockerbuild"
 
-      - name: Show Artifacts
-        run: ls -Alh ${{ vars.COLLECTOR }}-*.*
+      - name: Show downloaded files
+        run: ls -1sh ${{ vars.COLLECTOR }}-* | tee artifact-listing.txt
 
+      - name: Validate Artifacts
+        shell: bash
+        run: echo -e "Artifacts Downloaded\n$(sha256sum -c *.sha)"
+
+      # Upload files to SharePoint
       - name: Send Files to Sharepoint
-        uses: amentumcms/sharepoint-file-upload-action@v1.1.0-US
+        uses: cringdahl/sharepoint-file-upload-action@v1.4.1
         with:
-          file_path: "${{ vars.COLLECTOR }}-*.*"
-          host_name: ${{ secrets.SHAREPOINT_HOST }}
-          site_name: ${{ secrets.SHAREPOINT_SITE }}
-          upload_path: '${{ secrets.SHAREPOINT_BASEPATH }}/${{ vars.COLLECTOR }}/${{ needs.Date.outputs.Date }}'
+          file_path: "${{ vars.COLLECTOR }}-*"
+          host_name: "${{ secrets.SHAREPOINT_HOST }}"
+          site_name: "${{ secrets.SHAREPOINT_SITE }}"
+          upload_path: "${{ secrets.SHAREPOINT_BASEPATH }}/${{ vars.COLLECTOR }}/${{ needs.Context.outputs.release_tag }}"
           tenant_id: ${{ secrets.SHAREPOINT_TENANT_ID }}
           client_id: ${{ secrets.SHAREPOINT_APP_ID }}
           client_secret: ${{ secrets.SHAREPOINT_APP_SECRET }}
-          login_endpoint: 'login.microsoftonline.us'
-          graph_endpoint: 'graph.microsoft.us'
+          login_endpoint: "login.microsoftonline.us"
+          graph_endpoint: "graph.microsoft.us"
