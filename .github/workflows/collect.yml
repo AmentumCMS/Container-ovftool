@@ -374,9 +374,9 @@ jobs:
 
           : > scan-images/archives.txt
 
-          find "extracted/${{ vars.COLLECTOR }}" -type f -name manifest.json | while read -r manifest; do
+          find "extracted" -type f -name manifest.json | while read -r manifest; do
             img_dir="$(dirname "$manifest")"
-            rel="${img_dir#extracted/${{ vars.COLLECTOR }}/}"
+            rel="${img_dir#extracted/}"
             safe="$(printf '%s' "$rel" | sed -E 's/[^A-Za-z0-9._-]+/_/g')"
             archive="scan-images/${safe}.tar"
 
