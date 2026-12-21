@@ -269,7 +269,7 @@ jobs:
 
       # Install cosign for signing (keyless via GitHub OIDC)
       - name: Install cosign
-        uses: sigstore/cosign-installer@v4.1.2
+        uses: sigstore/cosign-installer@v4.1.4
 
       # Sign the pushed image by digest (best practice)
       - name: Cosign sign image
