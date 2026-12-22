@@ -44,13 +44,14 @@ RUN microdnf update -y &&\
 # Install required packages
     microdnf install -y \
     jq unzip tar pigz gzip \
-    libnsl2 glibc-langpack-en libxcrypt-compat \
+    libnsl glibc-langpack-en libxcrypt-compat \
     && microdnf clean all
 
 RUN cd /usr/lib64 &&\
-    ln -vs libnsl.so.3 libnsl.so &&\
-    ln -vs libnsl.so.3 libnsl.so.1 &&\
-    ln -vs libnsl.so.3 libnsl.so.2
+    ln -vs libnsl.so.1 libnsl.so &&\
+    ln -vs libnsl.so.1 libnsl.so.3 &&\
+    ln -vs libnsl.so.1 libnsl.so.2 &&\
+    echo -e "\nLibnsl Listing:\n$(ls -Alht libnsl.so*)\n"
 
 COPY --from=builder /staging/usr/local/bin/govc /usr/local/bin/govc
 COPY --from=builder /staging/opt/ovftool /opt/ovftool
