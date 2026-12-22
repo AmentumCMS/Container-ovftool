@@ -52,8 +52,12 @@ RUN microdnf update -y &&\
     libnsl glibc-langpack-en libxcrypt-compat \
     && microdnf clean all
 
-# pip wheel bundle is unused at runtime and carries an unfixed Critical CVE
-RUN microdnf remove -y python3 python3-libs python3-pip-wheel python-unversioned-command 2>&1 || true && microdnf clean all
+# Remove packages not needed at runtime that carry unfixed Critical/High CVEs (python3-pip-wheel,
+# unbound-libs, expat). Verified chain: python3 stack <- crypto-policies-scripts; unbound-libs <- gnutls-dane <- gnutls-utils.
+RUN microdnf remove -y \
+    python3 python3-libs python3-pip-wheel python-unversioned-command \
+    crypto-policies-scripts gnutls-utils gnutls-dane unbound-libs expat && \
+    microdnf clean all
 
 RUN cd /usr/lib64 &&\
     ln -vs libnsl.so.1 libnsl.so &&\
