@@ -52,6 +52,9 @@ RUN microdnf update -y &&\
     libnsl glibc-langpack-en libxcrypt-compat \
     && microdnf clean all
 
+# pip wheel bundle is unused at runtime and carries an unfixed Critical CVE
+RUN if rpm -q python3-pip-wheel >/dev/null 2>&1; then microdnf remove -y python3-pip-wheel && microdnf clean all; fi
+
 RUN cd /usr/lib64 &&\
     ln -vs libnsl.so.1 libnsl.so &&\
     ln -vs libnsl.so.1 libnsl.so.3 &&\
