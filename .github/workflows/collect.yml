@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - develop
   schedule:
     - cron: "0 0 1 * *" # Update on First of month at midnight UTC
   workflow_dispatch:
@@ -1091,7 +1092,8 @@ jobs:
         with:
           name: ${{ vars.COLLECTOR }} ${{ needs.Date.outputs.Date }}
           tag_name: ${{ needs.Date.outputs.Date }}
-          make_latest: true
+          make_latest: ${{ github.ref_name == 'main' }}
+          prerelease: ${{ github.ref_name != 'main' }}
           files: |
             ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.bundle
             ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.tgz

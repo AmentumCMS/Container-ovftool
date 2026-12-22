@@ -3,7 +3,7 @@ ghcr.io:
     amentumcms/container-ovftool:
       - latest
       - main
-      - wip
+      - develop
 docker.io:
     images-by-tag-regex:
         vmware/vcsim: ^latest$
