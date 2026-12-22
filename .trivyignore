@@ -1,0 +1,3 @@
+# Accepted/unfixable or false-positive findings. One CVE ID per line.
+# Every entry needs a justification comment and an expiry, e.g.:
+#   CVE-YYYY-NNNNN exp:2027-01-31   # reason, link to analysis
