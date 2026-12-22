@@ -6,6 +6,10 @@ on:
       - main
   workflow_dispatch:
 
+env:
+  TRIVY_VERSION: v0.77.0
+  GRYPE_VERSION: v0.124.0
+
 jobs:
   Date:
     runs-on: ubuntu-latest
@@ -320,11 +324,11 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y skopeo
 
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sudo sh -s -- -b /usr/local/bin
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/${TRIVY_VERSION}/contrib/install.sh \
+            | sudo sh -s -- -b /usr/local/bin "${TRIVY_VERSION}"
 
-          curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
-            | sudo sh -s -- -b /usr/local/bin
+          curl -sSfL https://raw.githubusercontent.com/anchore/grype/${GRYPE_VERSION}/install.sh \
+            | sudo sh -s -- -b /usr/local/bin "${GRYPE_VERSION}"
 
       - name: Download report templates
         run: |
@@ -580,6 +584,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Check out repository code (scan ignore files)
+        uses: actions/checkout@v7
+
       - name: Download Build artifact
         uses: actions/download-artifact@v8
         with:
@@ -605,11 +612,11 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y skopeo
 
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sudo sh -s -- -b /usr/local/bin
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/${TRIVY_VERSION}/contrib/install.sh \
+            | sudo sh -s -- -b /usr/local/bin "${TRIVY_VERSION}"
 
-          curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
-            | sudo sh -s -- -b /usr/local/bin
+          curl -sSfL https://raw.githubusercontent.com/anchore/grype/${GRYPE_VERSION}/install.sh \
+            | sudo sh -s -- -b /usr/local/bin "${GRYPE_VERSION}"
 
       - name: Download report templates
         run: |
@@ -824,6 +831,9 @@ jobs:
             scan-images/archives.txt
             templates/
           if-no-files-found: error
+
+      - name: Gate on fixable Critical/High vulnerabilities
+        run: python3 scripts/vuln_gate.py scan-results
 
   MakeISO:
     runs-on: ubuntu-latest
