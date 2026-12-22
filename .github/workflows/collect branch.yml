@@ -15,7 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       Date: ${{ steps.date.outputs.date }}
-      Epoch: ${{ steps.date.outputs.epoch }}
     steps:
       - name: Check out repository code
         uses: actions/checkout@v7
@@ -176,8 +175,6 @@ jobs:
       - name: Build and push
         id: build
         uses: docker/build-push-action@v7
-        env:
-          SOURCE_DATE_EPOCH: ${{ needs.Date.outputs.Epoch }}
         with:
           context: .
           # file: ./Dockerfile
