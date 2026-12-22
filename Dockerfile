@@ -1,6 +1,6 @@
 # Use Red Hat Universal Base Image 8
-ARG UBIVER=9
-ARG GOVC_VER=v0.52.0
+ARG UBIVER=10
+ARG GOVC_VER=v0.56.1
 ARG BUILD_IMAGE=registry1.dso.mil/ironbank/redhat/ubi/ubi${UBIVER}
 ARG BASE_IMAGE=registry1.dso.mil/ironbank/redhat/ubi/ubi${UBIVER}-minimal
 
