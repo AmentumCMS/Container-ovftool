@@ -4,9 +4,14 @@ on:
   push:
     branches:
       - main
+      - develop
   schedule:
     - cron: "0 0 1 * *" # Update on First of month at midnight UTC
   workflow_dispatch:
+
+env:
+  TRIVY_VERSION: v0.77.0
+  GRYPE_VERSION: v0.124.0
 
 jobs:
   Date:
@@ -14,11 +19,15 @@ jobs:
     outputs:
       Date: ${{ steps.date.outputs.date }}
     steps:
-      - name: Get current date
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Get commit date (reproducible, not run date)
         id: DATE
         run: |
-          echo "Setting Date"
-          echo "DATE=$(date '+%Y%m%d-%H%M')" >> $GITHUB_OUTPUT
+          EPOCH="$(git log -1 --format=%ct "${GITHUB_SHA}")"
+          echo "EPOCH=${EPOCH}" >> $GITHUB_OUTPUT
+          echo "DATE=$(date -u -d "@${EPOCH}" '+%Y%m%d-%H%M')" >> $GITHUB_OUTPUT
           echo -e "\nWrote to file:\n$GITHUB_OUTPUT\n"
           echo "Values:"
           cat $GITHUB_OUTPUT
@@ -322,11 +331,11 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y skopeo
 
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sudo sh -s -- -b /usr/local/bin
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/${TRIVY_VERSION}/contrib/install.sh \
+            | sudo sh -s -- -b /usr/local/bin "${TRIVY_VERSION}"
 
-          curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
-            | sudo sh -s -- -b /usr/local/bin
+          curl -sSfL https://raw.githubusercontent.com/anchore/grype/${GRYPE_VERSION}/install.sh \
+            | sudo sh -s -- -b /usr/local/bin "${GRYPE_VERSION}"
 
       - name: Download report templates
         run: |
@@ -582,6 +591,9 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Check out repository code (scan ignore files)
+        uses: actions/checkout@v7
+
       - name: Download Build artifact
         uses: actions/download-artifact@v8
         with:
@@ -607,11 +619,11 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y skopeo
 
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sudo sh -s -- -b /usr/local/bin
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/${TRIVY_VERSION}/contrib/install.sh \
+            | sudo sh -s -- -b /usr/local/bin "${TRIVY_VERSION}"
 
-          curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
-            | sudo sh -s -- -b /usr/local/bin
+          curl -sSfL https://raw.githubusercontent.com/anchore/grype/${GRYPE_VERSION}/install.sh \
+            | sudo sh -s -- -b /usr/local/bin "${GRYPE_VERSION}"
 
       - name: Download report templates
         run: |
@@ -826,6 +838,9 @@ jobs:
             scan-images/archives.txt
             templates/
           if-no-files-found: error
+
+      - name: Gate on fixable Critical/High vulnerabilities
+        run: python3 scripts/vuln_gate.py scan-results
 
   MakeISO:
     runs-on: ubuntu-latest
@@ -1077,7 +1092,8 @@ jobs:
         with:
           name: ${{ vars.COLLECTOR }} ${{ needs.Date.outputs.Date }}
           tag_name: ${{ needs.Date.outputs.Date }}
-          make_latest: true
+          make_latest: ${{ github.ref_name == 'main' }}
+          prerelease: ${{ github.ref_name != 'main' }}
           files: |
             ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.bundle
             ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.tgz
