@@ -288,290 +288,254 @@ jobs:
       #       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
       #       --certificate-identity "https://github.com/${{ github.repository }}/.github/workflows/${{ github.workflow }}@${{ github.ref }}"
 
-  # Scan:
-  #   name: Compliance scan (Trivy + Grype)
-  #   runs-on: ubuntu-latest
-  #   needs: [Date, Skopeo, Code, Build]
-  #   env:
-  #     GH_TOKEN: ${{ github.token }}
-  #   steps:
-  #     - name: Download skopeo artifact
-  #       uses: actions/download-artifact@v8
-  #       with:
-  #         name: ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.tgz
-  #         path: scan-input
+  Scan:
+    name: Compliance scan (Trivy + Grype)
+    runs-on: ubuntu-latest
+    needs: [Date, Build]
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download Build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.tgz
+          path: scan-input
 
-  #     - name: Show downloaded files
-  #       run: |
-  #         set -euo pipefail
-  #         echo "Downloaded files:"
-  #         find scan-input -maxdepth 2 -type f | sort
+      - name: Show downloaded files
+        run: |
+          set -euo pipefail
+          echo "Downloaded files:"
+          find scan-input -maxdepth 2 -type f | sort
 
-  #     - name: Install dependencies
-  #       run: |
-  #         set -euo pipefail
-  #         sudo apt-get update -y
-  #         sudo apt-get install -y curl tar jq
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -y
+          sudo apt-get install -y curl tar jq
 
-  #     - name: Install Trivy + Grype + skopeo
-  #       run: |
-  #         set -euo pipefail
+      - name: Install Trivy + Grype
+        run: |
+          set -euo pipefail
 
-  #         sudo apt-get update -y
-  #         sudo apt-get install -y skopeo
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+            | sudo sh -s -- -b /usr/local/bin
 
-  #         curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-  #           | sudo sh -s -- -b /usr/local/bin
+          curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
+            | sudo sh -s -- -b /usr/local/bin
 
-  #         curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
-  #           | sudo sh -s -- -b /usr/local/bin
+      - name: Download report templates
+        run: |
+          set -euo pipefail
+          mkdir -p templates
 
-  #     - name: Download report templates
-  #       run: |
-  #         set -euo pipefail
-  #         mkdir -p templates
+          curl -fsSL \
+            -o templates/trivy-html.tpl \
+            https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/html.tpl
 
-  #         curl -fsSL \
-  #           -o templates/trivy-html.tpl \
-  #           https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/html.tpl
+          curl -fsSL \
+            -o templates/grype-html.tmpl \
+            https://raw.githubusercontent.com/anchore/grype/refs/heads/main/templates/html.tmpl
 
-  #         curl -fsSL \
-  #           -o templates/grype-html.tmpl \
-  #           https://raw.githubusercontent.com/anchore/grype/refs/heads/main/templates/html.tmpl
+          ls -l templates
 
-  #         ls -l templates
+      - name: Prepare build image archive
+        run: |
+          set -euo pipefail
 
-  #     - name: Extract synced images
-  #       run: |
-  #         set -euo pipefail
+          mkdir -p \
+            scan-images \
+            scan-results/trivy \
+            scan-results/trivy-html \
+            scan-results/grype \
+            scan-results/grype-html
 
-  #         mkdir -p extracted
+          tgz="$(find scan-input -type f -name '*.tgz' | head -n 1)"
+          [ -n "$tgz" ] || {
+            echo "ERROR: no build image tgz artifact found"
+            exit 1
+          }
 
-  #         tgz="$(find scan-input -type f -name '*.tgz' | head -n 1)"
-  #         [ -n "$tgz" ] || {
-  #           echo "ERROR: no skopeo tgz artifact found"
-  #           exit 1
-  #         }
+          gzip -dc "$tgz" > scan-images/build-image.tar
+          test -s scan-images/build-image.tar
+          echo "build-image|scan-images/build-image.tar|build-image" > scan-images/archives.txt
 
-  #         echo "Extracting $tgz"
-  #         tar -xvf "$tgz" -C extracted
+      - name: Trivy scan build image
+        run: |
+          set -euo pipefail
+          : > scan-results/trivy-report.txt
 
-  #         echo "Extracted contents:"
-  #         find extracted -maxdepth 4 -type f | sort | head -200
+          while IFS='|' read -r img_dir archive safe; do
+            [ -n "$archive" ] || continue
+            json_file="scan-results/trivy/${safe}.json"
+            html_file="scan-results/trivy-html/${safe}.html"
 
-  #     - name: Build local archive list from synced images
-  #       run: |
-  #         set -euo pipefail
+            echo "=== Scanning ${img_dir} ===" | tee -a scan-results/trivy-report.txt
 
-  #         mkdir -p \
-  #           scan-images \
-  #           scan-results/trivy \
-  #           scan-results/trivy-html \
-  #           scan-results/grype \
-  #           scan-results/grype-html
+            trivy image \
+              --quiet \
+              --scanners vuln \
+              --input "$archive" \
+              --format json \
+              -o "$json_file" \
+              >> scan-results/trivy-report.txt 2>&1 || true
 
-  #         : > scan-images/archives.txt
+            if [ ! -s "$json_file" ]; then
+              echo "FATAL: JSON output missing for ${img_dir} (${json_file})" | tee -a scan-results/trivy-report.txt
+              continue
+            fi
 
-  #         find "extracted/" -type f -name manifest.json | while read -r manifest; do
-  #           img_dir="$(dirname "$manifest")"
-  #           rel="${img_dir#extracted/}"
-  #           safe="$(printf '%s' "$rel" | sed -E 's/[^A-Za-z0-9._-]+/_/g')"
-  #           archive="scan-images/${safe}.tar"
+            trivy convert \
+              --format template \
+              --template "@templates/trivy-html.tpl" \
+              --output "$html_file" \
+              "$json_file" \
+              >> scan-results/trivy-report.txt 2>&1 || true
 
-  #           echo "Preparing archive from dir transport: $img_dir"
+            echo "=== ${img_dir} ===" >> scan-results/trivy-report.txt
+            trivy convert --format table "$json_file" >> scan-results/trivy-report.txt 2>&1 || true
+            echo >> scan-results/trivy-report.txt
+          done < scan-images/archives.txt
 
-  #           skopeo copy \
-  #             "dir:${img_dir}" \
-  #             "docker-archive:${archive}:${safe}"
+          if grep -Eqi 'Fatal error|FATAL' scan-results/trivy-report.txt; then
+            echo "Compliance failed: Trivy fatal/conversion error."
+            exit 1
+          fi
 
-  #           echo "${img_dir}|${archive}|${safe}" >> scan-images/archives.txt
-  #         done
+      - name: Grype scan build image
+        run: |
+          set -euo pipefail
+          : > scan-results/grype-report.txt
 
-  #         test -s scan-images/archives.txt || {
-  #           echo "ERROR: no synced images found for scanning"
-  #           exit 1
-  #         }
+          while IFS='|' read -r img_dir archive safe; do
+            [ -n "$archive" ] || continue
 
-  #         echo "Archive list:"
-  #         cat scan-images/archives.txt
+            json_file="scan-results/grype/${safe}.json"
+            html_file="scan-results/grype-html/${safe}.html"
 
-  #     - name: Trivy scan local synced images
-  #       run: |
-  #         set -euo pipefail
-  #         : > scan-results/trivy-report.txt
+            echo "=== Scanning ${img_dir} ===" | tee -a scan-results/grype-report.txt
 
-  #         while IFS='|' read -r img_dir archive safe; do
-  #           [ -n "$archive" ] || continue
-  #           json_file="scan-results/trivy/${safe}.json"
-  #           html_file="scan-results/trivy-html/${safe}.html"
+            grype "docker-archive:${archive}" -o json \
+              > "$json_file" \
+              2>> scan-results/grype-report.txt || true
 
-  #           echo "=== Scanning ${img_dir} ===" | tee -a scan-results/trivy-report.txt
+            grype "docker-archive:${archive}" \
+              -o template \
+              -t templates/grype-html.tmpl \
+              > "$html_file" \
+              2>> scan-results/grype-report.txt || true
 
-  #           trivy image \
-  #             --quiet \
-  #             --scanners vuln \
-  #             --input "$archive" \
-  #             --format json \
-  #             -o "$json_file" \
-  #             >> scan-results/trivy-report.txt 2>&1 || true
+            if [ ! -s "$json_file" ]; then
+              echo "FATAL: JSON output missing for ${img_dir} (${json_file})" | tee -a scan-results/grype-report.txt
+            fi
 
-  #           if [ ! -s "$json_file" ]; then
-  #             echo "FATAL: JSON output missing for ${img_dir} (${json_file})" | tee -a scan-results/trivy-report.txt
-  #             continue
-  #           fi
+            if [ ! -s "$html_file" ]; then
+              echo "FATAL: HTML output missing for ${img_dir} (${html_file})" | tee -a scan-results/grype-report.txt
+            fi
+          done < scan-images/archives.txt
 
-  #           trivy convert \
-  #             --format template \
-  #             --template "@templates/trivy-html.tpl" \
-  #             --output "$html_file" \
-  #             "$json_file" \
-  #             >> scan-results/trivy-report.txt 2>&1 || true
+      - name: Write vulnerability summary
+        run: |
+          set -euo pipefail
 
-  #           echo "=== ${img_dir} ===" >> scan-results/trivy-report.txt
-  #           trivy convert --format table "$json_file" >> scan-results/trivy-report.txt 2>&1 || true
-  #           echo >> scan-results/trivy-report.txt
-  #         done < scan-images/archives.txt
+          python3 <<'PY'
+          import json
+          import os
+          from pathlib import Path
 
-  #         if grep -Eqi 'Fatal error|FATAL' scan-results/trivy-report.txt; then
-  #           echo "Compliance failed: Trivy fatal/conversion error."
-  #           exit 1
-  #         fi
+          trivy_dir = Path("scan-results/trivy")
+          grype_dir = Path("scan-results/grype")
+          summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
 
-  #     - name: Grype scan local synced images
-  #       run: |
-  #         set -euo pipefail
-  #         : > scan-results/grype-report.txt
+          severities = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
 
-  #         while IFS='|' read -r img_dir archive safe; do
-  #           [ -n "$archive" ] || continue
+          def empty_counts():
+              return {s: 0 for s in severities}
 
-  #           json_file="scan-results/grype/${safe}.json"
-  #           html_file="scan-results/grype-html/${safe}.html"
+          def safe_sev(value):
+              sev = str(value or "UNKNOWN").upper()
+              return sev if sev in severities else "UNKNOWN"
 
-  #           echo "=== Scanning ${img_dir} ===" | tee -a scan-results/grype-report.txt
+          trivy_total_counts = empty_counts()
+          grype_total_counts = empty_counts()
+          trivy_rows = []
+          grype_rows = []
 
-  #           grype "docker-archive:${archive}" -o json \
-  #             > "$json_file" \
-  #             2>> scan-results/grype-report.txt || true
+          for jf in sorted(trivy_dir.glob("*.json")):
+              try:
+                  data = json.loads(jf.read_text())
+              except Exception:
+                  continue
 
-  #           grype "docker-archive:${archive}" \
-  #             -o template \
-  #             -t templates/grype-html.tmpl \
-  #             > "$html_file" \
-  #             2>> scan-results/grype-report.txt || true
+              counts = empty_counts()
+              for result in data.get("Results", []):
+                  for vuln in result.get("Vulnerabilities", []) or []:
+                      sev = safe_sev(vuln.get("Severity"))
+                      counts[sev] += 1
+                      trivy_total_counts[sev] += 1
 
-  #           if [ ! -s "$json_file" ]; then
-  #             echo "FATAL: JSON output missing for ${img_dir} (${json_file})" | tee -a scan-results/grype-report.txt
-  #           fi
+              total = sum(counts.values())
+              trivy_rows.append((jf.stem, counts, total))
 
-  #           if [ ! -s "$html_file" ]; then
-  #             echo "FATAL: HTML output missing for ${img_dir} (${html_file})" | tee -a scan-results/grype-report.txt
-  #           fi
-  #         done < scan-images/archives.txt
+          for jf in sorted(grype_dir.glob("*.json")):
+              try:
+                  data = json.loads(jf.read_text())
+              except Exception:
+                  continue
 
-  #     - name: Write vulnerability summary
-  #       run: |
-  #         set -euo pipefail
+              counts = empty_counts()
+              for match in data.get("matches", []) or []:
+                  sev = safe_sev((match.get("vulnerability", {}) or {}).get("severity"))
+                  counts[sev] += 1
+                  grype_total_counts[sev] += 1
 
-  #         python3 <<'PY'
-  #         import json
-  #         import os
-  #         from pathlib import Path
+              total = sum(counts.values())
+              grype_rows.append((jf.stem, counts, total))
 
-  #         trivy_dir = Path("scan-results/trivy")
-  #         grype_dir = Path("scan-results/grype")
-  #         summary_path = Path(os.environ["GITHUB_STEP_SUMMARY"])
+          def counts_table(title, totals):
+              lines = []
+              lines.append(f"## {title}")
+              lines.append("")
+              lines.append("| Severity | Count |")
+              lines.append("|---|---:|")
+              for sev in severities:
+                  lines.append(f"| {sev} | {totals[sev]} |")
+              lines.append(f"| **TOTAL** | **{sum(totals.values())}** |")
+              lines.append("")
+              return lines
 
-  #         severities = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
+          def per_image_table(title, rows):
+              lines = []
+              lines.append(f"## {title}")
+              lines.append("")
+              lines.append("| Image | Critical | High | Medium | Low | Unknown | Total |")
+              lines.append("|---|---:|---:|---:|---:|---:|---:|")
+              for name, counts, total in rows:
+                  lines.append(
+                      f"| `{name}` | {counts['CRITICAL']} | {counts['HIGH']} | {counts['MEDIUM']} | {counts['LOW']} | {counts['UNKNOWN']} | {total} |"
+                  )
+              lines.append("")
+              return lines
 
-  #         def empty_counts():
-  #             return {s: 0 for s in severities}
+          lines = ["# Vulnerability Summary", ""]
+          lines += counts_table("Trivy Totals", trivy_total_counts)
+          lines += counts_table("Grype Totals", grype_total_counts)
+          lines += per_image_table("Trivy Per Image", trivy_rows)
+          lines += per_image_table("Grype Per Image", grype_rows)
 
-  #         def safe_sev(value):
-  #             sev = str(value or "UNKNOWN").upper()
-  #             return sev if sev in severities else "UNKNOWN"
+          with summary_path.open("a", encoding="utf-8") as f:
+              f.write("\n".join(lines) + "\n")
+          PY
 
-  #         trivy_total_counts = empty_counts()
-  #         grype_total_counts = empty_counts()
-  #         trivy_rows = []
-  #         grype_rows = []
-
-  #         for jf in sorted(trivy_dir.glob("*.json")):
-  #             try:
-  #                 data = json.loads(jf.read_text())
-  #             except Exception:
-  #                 continue
-
-  #             counts = empty_counts()
-  #             for result in data.get("Results", []):
-  #                 for vuln in result.get("Vulnerabilities", []) or []:
-  #                     sev = safe_sev(vuln.get("Severity"))
-  #                     counts[sev] += 1
-  #                     trivy_total_counts[sev] += 1
-
-  #             total = sum(counts.values())
-  #             trivy_rows.append((jf.stem, counts, total))
-
-  #         for jf in sorted(grype_dir.glob("*.json")):
-  #             try:
-  #                 data = json.loads(jf.read_text())
-  #             except Exception:
-  #                 continue
-
-  #             counts = empty_counts()
-  #             for match in data.get("matches", []) or []:
-  #                 sev = safe_sev((match.get("vulnerability", {}) or {}).get("severity"))
-  #                 counts[sev] += 1
-  #                 grype_total_counts[sev] += 1
-
-  #             total = sum(counts.values())
-  #             grype_rows.append((jf.stem, counts, total))
-
-  #         def counts_table(title, totals):
-  #             lines = []
-  #             lines.append(f"## {title}")
-  #             lines.append("")
-  #             lines.append("| Severity | Count |")
-  #             lines.append("|---|---:|")
-  #             for sev in severities:
-  #                 lines.append(f"| {sev} | {totals[sev]} |")
-  #             lines.append(f"| **TOTAL** | **{sum(totals.values())}** |")
-  #             lines.append("")
-  #             return lines
-
-  #         def per_image_table(title, rows):
-  #             lines = []
-  #             lines.append(f"## {title}")
-  #             lines.append("")
-  #             lines.append("| Image | Critical | High | Medium | Low | Unknown | Total |")
-  #             lines.append("|---|---:|---:|---:|---:|---:|---:|")
-  #             for name, counts, total in rows:
-  #                 lines.append(
-  #                     f"| `{name}` | {counts['CRITICAL']} | {counts['HIGH']} | {counts['MEDIUM']} | {counts['LOW']} | {counts['UNKNOWN']} | {total} |"
-  #                 )
-  #             lines.append("")
-  #             return lines
-
-  #         lines = ["# Vulnerability Summary", ""]
-  #         lines += counts_table("Trivy Totals", trivy_total_counts)
-  #         lines += counts_table("Grype Totals", grype_total_counts)
-  #         lines += per_image_table("Trivy Per Image", trivy_rows)
-  #         lines += per_image_table("Grype Per Image", grype_rows)
-
-  #         with summary_path.open("a", encoding="utf-8") as f:
-  #             f.write("\n".join(lines) + "\n")
-  #         PY
-
-  #     - name: Upload scan evidence
-  #       if: always()
-  #       uses: actions/upload-artifact@v7
-  #       with:
-  #         name: ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}-scan
-  #         path: |
-  #           scan-results/
-  #           scan-images/archives.txt
-  #           templates/
-  #         if-no-files-found: error
+      - name: Upload scan evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}-build-scan
+          path: |
+            scan-results/
+            scan-images/archives.txt
+            templates/
+          if-no-files-found: error
 
   MakeISO:
     runs-on: ubuntu-latest
@@ -588,7 +552,7 @@ jobs:
       - name: Download Artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: "!*.dockerbuild"
+          pattern: "!{*.dockerbuild,*-build-scan}"
           merge-multiple: true
           path: ${{ vars.COLLECTOR }}
 
