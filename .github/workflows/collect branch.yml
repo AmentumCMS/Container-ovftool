@@ -200,7 +200,7 @@ jobs:
           docker build --target runtime -t ovftool-ci-validate .
           docker run --rm --entrypoint ovftool ovftool-ci-validate --version
 
-      # Generate tags & labels (sha, branch, tag, latest on default branch)
+      # Generate tags & labels (sha, branch, tag; never latest from a branch workflow)
       - name: Docker metadata (tags, labels) for meta
         id: meta
         uses: docker/metadata-action@v6
@@ -210,7 +210,6 @@ jobs:
             type=sha
             type=ref,event=branch
             type=ref,event=tag
-            type=raw,value=latest,enable={{is_default_branch}}
           labels: |
             org.opencontainers.image.source=${{ github.repositoryUrl }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -250,12 +249,12 @@ jobs:
           echo "DIGEST: ${{ steps.build.outputs.digest }}"
           echo -e "\nComplete Env:\n$(env)"
 
-      # Save the image as a .tar artifact (pull the sha-tag we just pushed)
-      - name: Pull the pushed image (sha tag)
-        run: docker pull "${{ env.IMAGE }}"
+      # Save the image as a .tar artifact (pull the exact digest we just pushed, never a mutable tag)
+      - name: Pull the pushed image (immutable digest)
+        run: docker pull "${{ env.IMAGE }}@${{ steps.build.outputs.digest }}"
 
       - name: Save image to tarball
-        run: docker save "${{ env.IMAGE }}" |gzip > "${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.tgz"
+        run: docker save "${{ env.IMAGE }}@${{ steps.build.outputs.digest }}" |gzip > "${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}.tgz"
 
       - name: Generate Hash
         run: |

@@ -1,8 +1,18 @@
 # Use Red Hat Universal Base Image 8
 ARG UBIVER=10
 ARG GOVC_VER=v0.56.2
+ARG GO_VER=1.27.5
 ARG BUILD_IMAGE=registry1.dso.mil/ironbank/redhat/ubi/ubi${UBIVER}
 ARG BASE_IMAGE=registry1.dso.mil/ironbank/redhat/ubi/ubi${UBIVER}-minimal
+
+# Build govc from source so it links the latest patched Go stdlib
+FROM docker.io/library/golang:${GO_VER} AS govc-builder
+
+ARG GOVC_VER
+
+RUN git clone --quiet --depth 1 --branch "${GOVC_VER}" https://github.com/vmware/govmomi.git /src && \
+    cd /src/govc && \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/vmware/govmomi/cli/flags.BuildVersion=${GOVC_VER#v}" -o /staging/usr/local/bin/govc .
 
 FROM ${BUILD_IMAGE} AS builder
 
@@ -18,11 +28,6 @@ RUN dnf update -y &&\
     dnf install -y \
     jq unzip tar findutils && \
     dnf clean all
-
-# Install govc into a staging path
-RUN mkdir -p /staging/usr/local/bin && \
-    curl -sL "https://github.com/vmware/govmomi/releases/download/${GOVC_VERSION}/govc_Linux_x86_64.tar.gz" \
-    | tar -xzvC /staging/usr/local/bin/ && chmod +x /staging/usr/local/bin/govc
 
 # Download and install the latest OVF Tool into a staging path
 COPY scripts/get_ovftool_latest.sh /usr/local/bin/get_ovftool_latest.sh
@@ -53,7 +58,7 @@ RUN cd /usr/lib64 &&\
     ln -vs libnsl.so.1 libnsl.so.2 &&\
     echo -e "\nLibnsl Listing:\n$(ls -Alht libnsl.so*)\n"
 
-COPY --from=builder /staging/usr/local/bin/govc /usr/local/bin/govc
+COPY --from=govc-builder /staging/usr/local/bin/govc /usr/local/bin/govc
 COPY --from=builder /staging/opt/ovftool /opt/ovftool
 
 ENV PATH="/opt/ovftool:$PATH"
