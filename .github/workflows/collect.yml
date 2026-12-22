@@ -269,7 +269,7 @@ jobs:
 
       # Install cosign for signing (keyless via GitHub OIDC)
       - name: Install cosign
-        uses: sigstore/cosign-installer@v4.1.2
+        uses: sigstore/cosign-installer@v4.1.4
 
       # Sign the pushed image by digest (best practice)
       - name: Cosign sign image
@@ -628,25 +628,7 @@ jobs:
 
           ls -l templates
 
-      - name: Extract synced images
-        run: |
-          set -euo pipefail
-
-          mkdir -p extracted
-
-          tgz="$(find scan-input -type f -name '*.tgz' | head -n 1)"
-          [ -n "$tgz" ] || {
-            echo "ERROR: no skopeo tgz artifact found"
-            exit 1
-          }
-
-          echo "Extracting $tgz"
-          tar -xvf "$tgz" -C extracted
-
-          echo "Extracted contents:"
-          find extracted -maxdepth 4 -type f | sort | head -200
-
-      - name: Build local archive list from synced images
+      - name: Prepare build image archive
         run: |
           set -euo pipefail
 
@@ -657,32 +639,17 @@ jobs:
             scan-results/grype \
             scan-results/grype-html
 
-          : > scan-images/archives.txt
-
-          find "extracted" -type f -name manifest.json | while read -r manifest; do
-            img_dir="$(dirname "$manifest")"
-            rel="${img_dir#extracted/}"
-            safe="$(printf '%s' "$rel" | sed -E 's/[^A-Za-z0-9._-]+/_/g')"
-            archive="scan-images/${safe}.tar"
-
-            echo "Preparing archive from dir transport: $img_dir"
-
-            skopeo copy \
-              "dir:${img_dir}" \
-              "docker-archive:${archive}:${safe}"
-
-            echo "${img_dir}|${archive}|${safe}" >> scan-images/archives.txt
-          done
-
-          test -s scan-images/archives.txt || {
-            echo "ERROR: no synced images found for scanning"
+          tgz="$(find scan-input -type f -name '*.tgz' | head -n 1)"
+          [ -n "$tgz" ] || {
+            echo "ERROR: no build image tgz artifact found"
             exit 1
           }
 
-          echo "Archive list:"
-          cat scan-images/archives.txt
-          
-      - name: Trivy scan local synced images
+          gzip -dc "$tgz" > scan-images/build-image.tar
+          test -s scan-images/build-image.tar
+          echo "build-image|scan-images/build-image.tar|build-image" > scan-images/archives.txt
+
+      - name: Trivy scan build image
         run: |
           set -euo pipefail
           : > scan-results/trivy-report.txt
@@ -724,7 +691,7 @@ jobs:
             exit 1
           fi
 
-      - name: Grype scan local synced images
+      - name: Grype scan build image
         run: |
           set -euo pipefail
           : > scan-results/grype-report.txt
@@ -848,12 +815,12 @@ jobs:
           with summary_path.open("a", encoding="utf-8") as f:
               f.write("\n".join(lines) + "\n")
           PY
-          
+
       - name: Upload scan evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}-scan
+          name: ${{ vars.COLLECTOR }}-${{ needs.Date.outputs.Date }}-build-scan
           path: |
             scan-results/
             scan-images/archives.txt
@@ -875,7 +842,7 @@ jobs:
       - name: Download Artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: "!*.dockerbuild"
+          pattern: "!{*.dockerbuild,*-build-scan}"
           merge-multiple: true
           path: ${{ vars.COLLECTOR }}
 
