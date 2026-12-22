@@ -17,12 +17,17 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       Date: ${{ steps.date.outputs.date }}
+      Epoch: ${{ steps.date.outputs.epoch }}
     steps:
-      - name: Get current date
+      - name: Check out repository code
+        uses: actions/checkout@v7
+
+      - name: Get commit date (reproducible, not run date)
         id: DATE
         run: |
-          echo "Setting Date"
-          echo "DATE=$(date '+%Y%m%d-%H%M')" >> $GITHUB_OUTPUT
+          EPOCH="$(git log -1 --format=%ct "${GITHUB_SHA}")"
+          echo "EPOCH=${EPOCH}" >> $GITHUB_OUTPUT
+          echo "DATE=$(date -u -d "@${EPOCH}" '+%Y%m%d-%H%M')" >> $GITHUB_OUTPUT
           echo -e "\nWrote to file:\n$GITHUB_OUTPUT\n"
           echo "Values:"
           cat $GITHUB_OUTPUT
@@ -228,6 +233,8 @@ jobs:
       - name: Build and push
         id: build
         uses: docker/build-push-action@v7
+        env:
+          SOURCE_DATE_EPOCH: ${{ needs.Date.outputs.Epoch }}
         with:
           context: .
           # file: ./Dockerfile
